@@ -1,0 +1,24 @@
+{
+  "name": "sports-analytics-live-server",
+  "version": "1.0.0",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "dev": "node index.js",
+    "build": "echo \"no build step for server\"",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "ws": "^8.14.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "mongoose": "^8.2.1",
+    "axios": "^1.7.2",
+    "uuid": "^10.0.0",
+    "json2csv": "^6.0.0"
+  },
+  "devDependencies": {
+    "vitest": "^1.6.0"
+  }
+}

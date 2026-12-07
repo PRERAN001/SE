@@ -25,7 +25,7 @@ export function initMatch(matchInfo) {
   const { matchId } = matchInfo;
   if (matches.has(matchId)) return matches.get(matchId);
 
-  const state = initialState(matchInfo);
+  const state = { ...initialState(matchInfo), status: matchInfo.status || "live" };
   const entry = {
     matchInfo,
     state,
@@ -72,6 +72,7 @@ export function updateMatch(matchId, updates) {
   if (updates.startTime) entry.startTime = updates.startTime;
   if (changesIdentity) entry.state = initialState(entry.matchInfo);
 
+  entry.state.status = entry.status;
   if (isDbConnected()) {
     MatchModel.updateOne(
       { matchId },
@@ -118,14 +119,14 @@ export function addMatchEvent(matchId, type, payload) {
     timestamp: new Date().toISOString(),
     source: "manual",
   };
-  const result = processEvent(event);
-  if (result.accepted && entry.status === "upcoming") {
+  if (entry.status === "upcoming") {
     entry.status = "live";
     if (isDbConnected()) {
       MatchModel.updateOne({ matchId }, { $set: { status: "live" } })
         .catch((e) => log("MatchModel status update error", e.message));
     }
   }
+  const result = processEvent(event);
   return result.accepted ? { accepted: true, event } : result;
 }
 
@@ -142,7 +143,7 @@ export function updateMatchEvent(matchId, eventId, type, payload) {
     timestamp: new Date().toISOString(),
   };
   entry.events[eventIndex] = updatedEvent;
-  entry.state = recomputeState(entry.matchInfo, entry.events);
+  entry.state = { ...recomputeState(entry.matchInfo, entry.events), status: entry.status };
   if (isDbConnected()) {
     EventModel.updateOne({ eventId }, { $set: { type, payload, timestamp: updatedEvent.timestamp } })
       .catch((e) => log("EventModel update error", e.message));
@@ -187,6 +188,11 @@ export function processEvent(event) {
 
   // Apply event to state
   entry.state = applyEvent(entry.state, sequencedEvent);
+  if (sequencedEvent.type === "fulltime" ||
+      (source === "realApi" && ["FT", "AET", "PEN", "Final", "Finished"].includes(event.payload?.period))) {
+    entry.status = "finished";
+  }
+  entry.state.status = entry.status;
   entry.events.push(sequencedEvent);
   entry.eventIds.add(eventId);
   entry.sourceSequences.set(source, sourceSeq);
@@ -195,12 +201,13 @@ export function processEvent(event) {
   // Persist to DB (async, never crash)
   if (isDbConnected()) {
     EventModel.create(sequencedEvent).catch((e) => log("EventModel save error", e.message));
-    MatchModel.updateOne({ matchId }, { $max: { latestSeq: entry.latestSeq } })
+    MatchModel.updateOne({ matchId }, { $max: { latestSeq: entry.latestSeq }, $set: { status: entry.status } })
       .catch((e) => log("MatchModel sequence update error", e.message));
   }
 
   // Broadcast delta
   if (_broadcast) {
+    const { events, scoreHistory, warnings, ...metrics } = entry.state;
     _broadcast(matchId, {
       type: "delta",
       matchId,
@@ -210,7 +217,8 @@ export function processEvent(event) {
       payload: sequencedEvent.payload,
       timestamp: sequencedEvent.timestamp,
       source: sequencedEvent.source,
-      matchState: entry.state,
+      warnings: events.at(-1).warnings,
+      matchState: metrics,
       serverTimestamp: Date.now(),
     });
   }
@@ -236,7 +244,7 @@ export function processCorrection(correction) {
   entry.eventIds.delete(targetEventId);
 
   // Recompute state from scratch
-  entry.state = recomputeState(entry.matchInfo, entry.events);
+  entry.state = { ...recomputeState(entry.matchInfo, entry.events), status: entry.status };
 
   // Remove from DB
   if (isDbConnected()) {
@@ -291,7 +299,7 @@ export async function restoreMatches() {
     const latestSeq = Math.max(stored.latestSeq || 0, ...events.map((event) => event.seq || 0));
     const entry = {
       matchInfo,
-      state: recomputeState(matchInfo, events),
+      state: { ...recomputeState(matchInfo, events), status: stored.status || "live" },
       events,
       latestSeq,
       eventIds: new Set(events.map((event) => event.eventId)),

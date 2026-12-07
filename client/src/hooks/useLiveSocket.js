@@ -16,6 +16,7 @@ export default function useLiveSocket(state, dispatch) {
       socketRef.current = ws;
 
       ws.onopen = () => {
+        if (!active) return;
         backoffRef.current = 1000;
         dispatch({ type: "SET_STATUS", payload: "live" });
         const latestState = stateRef.current;
@@ -29,6 +30,7 @@ export default function useLiveSocket(state, dispatch) {
       };
 
       ws.onmessage = (message) => {
+        if (!active) return;
         try {
           const data = JSON.parse(message.data);
           if (data.serverTimestamp) {
@@ -47,8 +49,8 @@ export default function useLiveSocket(state, dispatch) {
                   matchId: data.matchId,
                   snapshot: data.snapshot,
                   lastSeq: data.latestSeq ?? data.snapshot?.seq ?? 0,
-                  events: data.events || [],
-                  replaceEvents: data.type === "correction",
+                  events: data.snapshot?.events || data.events || [],
+                  replaceEvents: true,
                 },
               });
               break;

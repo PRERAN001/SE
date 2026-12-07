@@ -224,8 +224,15 @@ function validateEventInput(body, state) {
   }
 
   const payload = { ...body.payload };
+  if (payload.player != null) {
+    if (typeof payload.player !== "string" || payload.player.trim().length > 100) {
+      return { error: "Player name must be text of up to 100 characters" };
+    }
+    payload.player = payload.player.trim();
+    if (!payload.player) delete payload.player;
+  }
   const teamRequired = ["goal", "shot", "card", "foul", "pass", "corner"].includes(type);
-  if (teamRequired && !state.teams.includes(payload.team)) return { error: "Select a valid team for this event" };
+  if ((teamRequired || (["run", "wicket", "possession"].includes(type) && payload.team !== undefined)) && !state.teams.includes(payload.team)) return { error: "Select a valid team for this event" };
   if (type === "card" && !["yellow", "red"].includes(payload.color)) return { error: "Card color must be yellow or red" };
   if (type === "shot" && payload.onTarget != null && typeof payload.onTarget !== "boolean") {
     return { error: "Shot onTarget must be true or false" };

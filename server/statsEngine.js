@@ -9,7 +9,7 @@ export function initialState(matchInfo) {
     score: {},
     clock: "0:00",
     clockSeconds: 0,
-    period: "1H",
+    period: matchInfo.sport === "cricket" ? "Innings 1" : "1H",
     events: [],
     warnings: [],
     scoreHistory: [],
@@ -58,7 +58,8 @@ export function recomputeState(matchInfo, events) {
 
 /** Apply one event and return a new state object. */
 export function applyEvent(state, event) {
-  const s = JSON.parse(JSON.stringify(state));
+  const { events, scoreHistory, warnings: priorWarnings, ...metrics } = state;
+  const s = { ...structuredClone(metrics), events, scoreHistory, warnings: priorWarnings };
   const { type, payload = {} } = event;
   const [home, away] = s.teams;
   const warnings = [];
@@ -92,7 +93,7 @@ export function applyEvent(state, event) {
       s.score[t] += 1;
       if (s.stats.shots)         s.stats.shots[t]         = (s.stats.shots[t] || 0) + 1;
       if (s.stats.shotsOnTarget) s.stats.shotsOnTarget[t]  = (s.stats.shotsOnTarget[t] || 0) + 1;
-      s.scoreHistory.push({ time: s.clock, clockSeconds: s.clockSeconds, [home]: s.score[home], [away]: s.score[away] });
+      s.scoreHistory = [...s.scoreHistory, { time: s.clock, clockSeconds: s.clockSeconds, [home]: s.score[home], [away]: s.score[away] }];
       break;
     }
 
@@ -136,7 +137,7 @@ export function applyEvent(state, event) {
 
     case "pass": {
       const t = payload.team;
-      if (s.stats.passes) s.stats.passes[t] = (s.stats.passes[t] || 0) + 1;
+      if (s.stats.passes && Number.isInteger(payload.total)) s.stats.passes[t] = payload.total;
       if (Number.isFinite(payload.total) && payload.total > 0 &&
         Number.isFinite(payload.completed) && payload.completed >= 0 && s.stats.passAccuracy)
         s.stats.passAccuracy[t] = Math.round((payload.completed / payload.total) * 100);
@@ -151,19 +152,19 @@ export function applyEvent(state, event) {
 
     // ── Cricket ──
     case "run": {
-      const bt = s.batting || home;
+      const bt = s.teams.includes(payload.team) ? payload.team : s.batting || home;
       const r = payload.runs || 0;
       if (s.stats.runs) {
         s.stats.runs[bt] += r;
         s.score[bt] += r;
       }
       updateCricketOvers(s, bt, payload.over);
-      s.scoreHistory.push({ time: s.clock, clockSeconds: s.clockSeconds, [home]: s.score[home], [away]: s.score[away] });
+      s.scoreHistory = [...s.scoreHistory, { time: s.clock, clockSeconds: s.clockSeconds, [home]: s.score[home], [away]: s.score[away] }];
       break;
     }
 
     case "wicket": {
-      const bt = s.batting || home;
+      const bt = s.teams.includes(payload.team) ? payload.team : s.batting || home;
       if (s.stats.wickets) {
         s.stats.wickets[bt] += 1;
         if (s.stats.wickets[bt] > 10) {
@@ -193,7 +194,7 @@ export function applyEvent(state, event) {
           const value = Number(payload.score[t]);
           if (Number.isSafeInteger(value) && value >= 0) s.score[t] = value;
         }
-        s.scoreHistory.push({ time: s.clock, clockSeconds: s.clockSeconds, [home]: s.score[home], [away]: s.score[away] });
+        s.scoreHistory = [...s.scoreHistory, { time: s.clock, clockSeconds: s.clockSeconds, [home]: s.score[home], [away]: s.score[away] }];
       }
       break;
     }
@@ -252,8 +253,18 @@ export function validateState(state) {
   const [home, away] = state.teams;
 
   if (state.sport === "football") {
-    const hg = state.events.filter((e) => e.type === "goal" && e.payload?.team === home).length;
-    const ag = state.events.filter((e) => e.type === "goal" && e.payload?.team === away).length;
+    const expected = { [home]: 0, [away]: 0 };
+    for (const event of state.events) {
+      if (event.type === "goal" && state.teams.includes(event.payload?.team)) expected[event.payload.team]++;
+      if (event.type === "score_update" && event.source === "realApi") {
+        for (const team of state.teams) {
+          const score = Number(event.payload?.score?.[team]);
+          if (Number.isSafeInteger(score) && score >= 0) expected[team] = score;
+        }
+      }
+    }
+    const hg = expected[home];
+    const ag = expected[away];
     if (state.score[home] !== hg) errors.push(`Home score mismatch: state=${state.score[home]} events=${hg}`);
     if (state.score[away] !== ag) errors.push(`Away score mismatch: state=${state.score[away]} events=${ag}`);
 

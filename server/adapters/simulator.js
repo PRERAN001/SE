@@ -21,7 +21,7 @@ let seq = 0;
 let clockSeconds = 0;
 let running = false;
 let interval = null;
-let lastGoalEventId = null;
+
 
 // Football teams
 const FOOTBALL_MATCHES = [
@@ -65,8 +65,6 @@ function formatClock(secs) {
 }
 
 // ── Football simulator ───────────────────────────────────
-let homeScore = 0;
-let awayScore = 0;
 let possession = [50, 50];
 let teams = ["Home", "Away"];
 let totalPasses = { home: 0, away: 0, completed: { home: 0, away: 0 } };
@@ -79,21 +77,24 @@ function footballTick() {
   // Always emit clock update
   emit("clock_update", { team });
 
+  // Half-time at 45 min
+  if (clockSeconds === 45 * 60) {
+    emit("period_change", { period: "HT" });
+  }
+  // Second half at 46 min
+  if (clockSeconds === 46 * 60) {
+    emit("period_change", { period: "2H" });
+  }
+
   // Goal ~3%
   if (r < 0.03) {
-    if (team === teams[0]) homeScore++;
-    else awayScore++;
     const ev = emit("goal", { team, player: `Player ${Math.ceil(Math.random() * 11)}` });
-    lastGoalEventId = ev?.eventId || null;
+
 
     // VAR correction ~20% chance of correcting a goal (makes it interesting)
-    if (Math.random() < 0.2 && lastGoalEventId && _processCorrection) {
+    if (Math.random() < 0.2 && ev && _processCorrection) {
       setTimeout(() => {
-        // Reverse the goal
-        if (team === teams[0]) homeScore--;
-        else awayScore--;
-        _processCorrection({ matchId, targetEventId: lastGoalEventId, reason: "VAR: offside" });
-        lastGoalEventId = null;
+        _processCorrection({ matchId: ev.matchId, targetEventId: ev.eventId, reason: "VAR: offside" });
       }, POLL_INTERVAL_MS * 3);
     }
     return;
@@ -147,14 +148,7 @@ function footballTick() {
     });
   }
 
-  // Half-time at 45 min
-  if (clockSeconds === 45 * 60) {
-    emit("period_change", { period: "HT" });
-  }
-  // Second half at 46 min
-  if (clockSeconds === 46 * 60) {
-    emit("period_change", { period: "2H" });
-  }
+
 }
 
 // ── Cricket simulator ────────────────────────────────────
@@ -164,6 +158,7 @@ let balls = 0;
 let wickets = 0;
 let innings = 1;
 let totalRuns = 0;
+let target = null;
 
 function cricketTick() {
   clockSeconds += 30;
@@ -180,6 +175,7 @@ function cricketTick() {
     const runs = [0, 1, 1, 1, 2, 2, 3, 4, 4, 6][Math.floor(Math.random() * 10)];
     totalRuns += runs;
     emit("run", { runs, total: totalRuns, over: parseFloat(overDisplay.toFixed(1)), team: battingTeam });
+    if (overs >= 20 || (target !== null && totalRuns >= target)) switchInnings();
     return;
   }
 
@@ -205,12 +201,14 @@ function cricketTick() {
 
 function switchInnings() {
   if (innings >= 2) {
+    emit("fulltime", { period: "Finished" });
     // Match over — start new match after delay
     running = false;
     if (interval) clearInterval(interval);
     setTimeout(startNewMatch, 10_000);
     return;
   }
+  target = totalRuns + 1;
   innings++;
   overs = 0;
   balls = 0;
@@ -226,15 +224,14 @@ function startNewMatch() {
   matchId = `sim-${uuidv4()}`;
   seq = 0;
   clockSeconds = 0;
-  homeScore = 0;
-  awayScore = 0;
   possession = [50, 50];
   totalPasses = { home: 0, away: 0, completed: { home: 0, away: 0 } };
-  lastGoalEventId = null;
+
   overs = 0;
   balls = 0;
   wickets = 0;
   innings = 1;
+  target = null;
   totalRuns = 0;
   battingTeam = teams[0];
 
@@ -244,6 +241,23 @@ function startNewMatch() {
 
   emit("match_start", { matchId, sport: SPORT, teams: [...teams] });
 
+  if (SPORT === "cricket") {
+    for (const runs of [4, 1, 2]) {
+      clockSeconds += 30;
+      balls++;
+      totalRuns += runs;
+      emit("run", { team: battingTeam, runs, over: balls / 10, total: totalRuns });
+    }
+  } else {
+    clockSeconds = 3 * 60;
+    emit("shot", { team: teams[1], onTarget: true });
+    clockSeconds = 6 * 60;
+    possession = [56, 44];
+    emit("possession", { home: possession[0], away: possession[1] });
+    clockSeconds = 8 * 60;
+    emit("goal", { team: teams[0], player: "Player 9" });
+  }
+
   running = true;
   const tick = SPORT === "cricket" ? cricketTick : footballTick;
   interval = setInterval(() => {
@@ -251,6 +265,7 @@ function startNewMatch() {
     tick();
     // End match at 90 min (football) or handled inline (cricket)
     if (SPORT === "football" && clockSeconds >= 90 * 60) {
+      emit("fulltime", { period: "FT" });
       running = false;
       clearInterval(interval);
       setTimeout(startNewMatch, 10_000);

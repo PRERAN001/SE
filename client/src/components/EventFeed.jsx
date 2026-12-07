@@ -3,24 +3,30 @@ import LiveContext from "../context/LiveContext.jsx";
 import { apiRequest } from "../utils/api.js";
 import { eventTypeColor, eventTypeLabel, formatTime } from "../utils/formatters.js";
 
-function eventDescription(event) {
+function eventDescription(event, teams) {
   const { type, payload = {} } = event;
-  if (type === "goal") return `${payload.team || "Unknown team"} scored${payload.player ? ` · ${payload.player}` : ""}`;
-  if (type === "shot") return `${payload.team || "Unknown team"} · ${payload.onTarget ? "On target" : "Shot"}`;
-  if (type === "card") return `${payload.color || ""} card · ${payload.team || ""}${payload.player ? ` · ${payload.player}` : ""}`;
-  if (type === "foul" || type === "corner") return payload.team || "Match event";
-  if (type === "pass") return `${payload.team || ""} · ${payload.completed}/${payload.total} passes`;
-  if (type === "possession") return `Possession · ${payload.home}% / ${payload.away}%`;
-  if (type === "run") return `${payload.runs ?? 0} ${payload.runs === 1 ? "run" : "runs"} · ${payload.team || "batting side"}`;
-  if (type === "wicket") return `Wicket · ${payload.team || "batting side"}${payload.player ? ` · ${payload.player}` : ""}`;
+  const player = payload.player ? ` · ${payload.player}` : "";
+  if (type === "score_update") return Object.entries(payload.score || {}).map(([team, score]) => `${team} ${score}`).join(" · ");
+  if (type === "goal") return `${payload.team || "Unknown team"} scored${player}`;
+  if (type === "shot") return `${payload.team || "Unknown team"} · ${payload.onTarget ? "On target" : "Shot"}${player}`;
+  if (type === "card") return `${payload.color || ""} card · ${payload.team || ""}${player}`;
+  if (type === "foul" || type === "corner") return `${payload.team || "Match event"}${player}`;
+  if (type === "pass") return `${payload.team || ""} · ${payload.completed}/${payload.total} passes${player}`;
+  if (type === "possession") return `${teams[0]} ${payload.home}% · ${teams[1]} ${payload.away}%`;
+  if (type === "run") return `${payload.runs ?? 0} ${payload.runs === 1 ? "run" : "runs"} · ${payload.team || "batting side"}${player}`;
+  if (type === "wicket") return `Wicket · ${payload.team || "batting side"}${player}`;
   if (type === "period_change") return payload.period || "Period updated";
   if (type === "clock_update") return payload.clock || "Clock updated";
   return payload.team || event.source || "Match data updated";
 }
 
-function EventForm({ teams, sport, event, onCancel, onSave, saving, error }) {
+const teamEvents = ["goal", "shot", "card", "foul", "corner", "pass", "run", "wicket", "possession"];
+
+function EventForm({ teams, defaultTeam, sport, event, onCancel, onSave, saving, error }) {
   const [type, setType] = useState(event?.type || (sport === "cricket" ? "run" : "goal"));
-  const [team, setTeam] = useState(event?.payload?.team || teams[0] || "");
+  const [team, setTeam] = useState(event?.payload?.team || defaultTeam || teams[0] || "");
+  const [player, setPlayer] = useState(event?.payload?.player || "");
+  const hasPlayer = teamEvents.includes(type) && type !== "possession";
   const [runs, setRuns] = useState(event?.payload?.runs ?? 1);
   const [over, setOver] = useState(event?.payload?.over ?? "");
   const [color, setColor] = useState(event?.payload?.color || "yellow");
@@ -40,7 +46,11 @@ function EventForm({ teams, sport, event, onCancel, onSave, saving, error }) {
     formEvent.preventDefault();
     const payload = event && event.type === type ? { ...event.payload } : {};
     if (clock.trim()) payload.clock = clock.trim();
-    if (["goal", "shot", "card", "foul", "corner", "pass"].includes(type)) payload.team = team;
+    if (teamEvents.includes(type)) payload.team = team;
+    if (hasPlayer) {
+      if (player.trim()) payload.player = player.trim();
+      else delete payload.player;
+    }
     if (type === "shot") payload.onTarget = onTarget;
     if (type === "card") payload.color = color;
     if (type === "pass") {
@@ -77,12 +87,19 @@ function EventForm({ teams, sport, event, onCancel, onSave, saving, error }) {
           {types.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
         </select>
       </label>
-      {["goal", "shot", "card", "foul", "corner", "pass"].includes(type) && (
+      {teamEvents.includes(type) && (
+        <fieldset className="team-picker">
+          <legend>{sport === "cricket" ? "Batting team" : "Team"}</legend>
+          {teams.map(name => <label key={name}>
+            <input type="radio" name="event-team" value={name} checked={team === name} onChange={() => { setTeam(name); setPlayer(""); }} />
+            <span>{name}</span>
+          </label>)}
+        </fieldset>
+      )}
+      {hasPlayer && (
         <label className="field-label">
-          Team
-          <select value={team} onChange={(e) => setTeam(e.target.value)}>
-            {teams.map((name) => <option key={name} value={name}>{name}</option>)}
-          </select>
+          Player name for {team} (optional)
+          <input type="text" value={player} onChange={e => setPlayer(e.target.value)} maxLength={100} />
         </label>
       )}
       {type === "shot" && (
@@ -104,7 +121,7 @@ function EventForm({ teams, sport, event, onCancel, onSave, saving, error }) {
         </div>
       )}
       {type === "possession" && (
-        <label className="field-label">{teams[0]} possession (%)<input type="number" min="0" max="100" step="1" required value={homePossession} onChange={(e) => setHomePossession(e.target.value)} /></label>
+        <label className="field-label">{team} possession (%)<input type="number" min="0" max="100" step="1" required value={homePossession === "" || team === teams[0] ? homePossession : 100 - homePossession} onChange={(e) => setHomePossession(e.target.value === "" ? "" : team === teams[0] ? Number(e.target.value) : 100 - Number(e.target.value))} /></label>
       )}
       {type === "run" && (
         <div className="form-two-columns">
@@ -198,7 +215,7 @@ export default function EventFeed() {
           <span className="sr-only">Filter events</span>
           <select value={filter} onChange={(e) => dispatch({ type: "SET_FILTER", payload: e.target.value })} disabled={paused}>
             <option value="all">All events</option>
-            {["goal", "shot", "card", "foul", "corner", "pass", "possession", "run", "wicket", "period_change"].map((type) =>
+            {["goal", "shot", "card", "foul", "corner", "pass", "possession", "run", "wicket", "period_change", "score_update"].map((type) =>
               <option value={type} key={type}>{eventTypeLabel(type)}</option>
             )}
           </select>
@@ -216,7 +233,11 @@ export default function EventFeed() {
 
       {formOpen && snapshot && (
         <EventForm
+          key={editingEvent?.eventId || "new"}
           teams={teams}
+          defaultTeam={editingEvent && sport === "cricket"
+            ? teams[(events.find(e => e.seq < editingEvent.seq && e.type === "period_change" && e.payload?.innings)?.payload.innings || 1) - 1]
+            : snapshot.batting}
           sport={sport}
           event={editingEvent}
           onCancel={() => { setFormOpen(false); setEditingEvent(null); }}
@@ -238,7 +259,7 @@ export default function EventFeed() {
                   <strong>{eventTypeLabel(event.type)}</strong>
                   <time>{formatTime(event.timestamp)}</time>
                 </div>
-                <p>{eventDescription(event)}</p>
+                <p>{eventDescription(event, teams)}</p>
                 {event.warnings?.length > 0 && <span className="event-warning">Check: {event.warnings.join(", ")}</span>}
               </div>
               <div className="event-actions">

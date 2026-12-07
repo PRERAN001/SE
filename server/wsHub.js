@@ -1,6 +1,6 @@
 // server/wsHub.js — WebSocket hub + SSE fallback
 import { WebSocketServer } from "ws";
-import { getSnapshot, getEventsSince } from "./syncEngine.js";
+import { getSnapshot } from "./syncEngine.js";
 
 let wss;
 
@@ -60,7 +60,8 @@ export function broadcastDelta(matchId, delta) {
 }
 
 export function broadcastSnapshot(matchId, snapshot) {
-  // Snapshots bypass batching
+  // Deliver earlier events before the correction supersedes them.
+  flushBatch(matchId);
   const payload = JSON.stringify(snapshot);
   const clients = rooms.get(matchId);
   if (clients) {
@@ -139,7 +140,7 @@ function removeFromRoom(ws) {
 function handleClientMessage(ws, data) {
   switch (data.type) {
     case "init": {
-      const { matchId, lastSeq = 0 } = data;
+      const { matchId } = data;
       if (!matchId) return;
 
       addToRoom(matchId, ws);
@@ -150,28 +151,11 @@ function handleClientMessage(ws, data) {
         return;
       }
 
-      const missed = getEventsSince(matchId, lastSeq);
-      if (missed === null) {
-        // Gap too large → full snapshot
-        ws.send(JSON.stringify({
-          type: "snapshot",
-          matchId,
-          snapshot: snap.state,
-          events: snap.events,
-          latestSeq: snap.latestSeq,
-          serverTimestamp: Date.now(),
-        }));
-      } else {
-        // Send snapshot + missed delta events
-        ws.send(JSON.stringify({
-          type: "snapshot",
-          matchId,
-          snapshot: snap.state,
-          events: missed,
-          latestSeq: snap.latestSeq,
-          serverTimestamp: Date.now(),
-        }));
-      }
+      // Edits and deletions can change history without advancing the sequence.
+      ws.send(JSON.stringify({
+        type: "snapshot", matchId, snapshot: snap.state,
+        events: snap.state.events, latestSeq: snap.latestSeq, serverTimestamp: Date.now(),
+      }));
       break;
     }
 

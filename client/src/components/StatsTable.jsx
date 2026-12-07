@@ -10,7 +10,9 @@ function StatsTable() {
   const { snapshot } = state;
   const stats = snapshot?.stats || {};
   const teams = snapshot?.teams || [];
-  const rows = Object.entries(stats).filter(([, values]) =>
+  const scoreOnly = state.events?.some((event) => event.type === "score_update") &&
+    !state.events.some((event) => ["shot", "goal", "corner", "card", "possession", "foul", "pass", "run", "wicket"].includes(event.type));
+  const rows = Object.entries(scoreOnly ? {} : stats).filter(([, values]) =>
     typeof values === "number" || (values && typeof values === "object")
   );
 
@@ -24,7 +26,7 @@ function StatsTable() {
         <span className="panel-icon" aria-hidden="true">▥</span>
       </div>
       {!snapshot && <p className="empty-state compact">Select a match to see its statistics.</p>}
-      {snapshot && rows.length === 0 && <p className="empty-state compact">Statistics will appear as match events are recorded.</p>}
+      {snapshot && rows.length === 0 && <p className="empty-state compact">{scoreOnly ? "This feed supplies scores. Record match events to track team statistics." : "Statistics will appear as match events are recorded."}</p>}
       {snapshot && rows.length > 0 && (
         <>
           <div className="stat-team-headings">

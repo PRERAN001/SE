@@ -1,4 +1,5 @@
 import React, { useContext } from "react";
+import { formatTime } from "../utils/formatters.js";
 import LiveContext from "../context/LiveContext.jsx";
 
 export default function Scoreboard() {
@@ -23,6 +24,9 @@ export default function Scoreboard() {
   const [home = "Home", away = "Away"] = teams;
   const statusLabel = selectedMatch?.status || status;
 
+  const latest = state.events?.[0];
+  const source = { simulator: "Simulator", manual: "Manual entry", realApi: "TheSportsDB" }[latest?.source];
+  const syncLabel = state.paused ? "Paused" : status === "live" ? "Synced" : status;
   return (
     <section className="panel scoreboard" aria-live="polite">
       <div className="scoreboard-topline">
@@ -49,8 +53,13 @@ export default function Scoreboard() {
       </div>
       <div className="scoreboard-bottomline">
         <span className="match-clock"><span aria-hidden="true">◷</span> {clock}</span>
-        <span className="sync-meta"><span className="status-dot status-live" /> Synced {latency == null ? "" : `· ${Math.max(0, Math.round(latency))} ms`}</span>
+        <span className="sync-meta"><span className={`status-dot ${syncLabel === "Synced" ? "status-live" : ""}`} /> {syncLabel} {latency == null || syncLabel !== "Synced" ? "" : `· ${Math.max(0, Math.round(latency))} ms`}</span>
       </div>
+      <dl className="feed-details">
+        <div><dt>Latest source</dt><dd>{source || latest?.source || "Awaiting event"}</dd></div>
+        <div><dt>Sequence</dt><dd>{state.lastSeq ?? 0}</dd></div>
+        <div><dt>Last event</dt><dd>{formatTime(latest?.timestamp)}</dd></div>
+      </dl>
     </section>
   );
 }

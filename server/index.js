@@ -9,8 +9,8 @@ import { fileURLToPath } from "url";
 import { initWebSocket, broadcastDelta, broadcastSnapshot, closeAll } from "./wsHub.js";
 import { initRoutes } from "./routes/index.js";
 import { processEvent, processCorrection, initMatch, restoreMatches, setBroadcast } from "./syncEngine.js";
-import { setSimulatorCallbacks, startSimulator } from "./adapters/simulator.js";
-import { realApiAdapter } from "./adapters/index.js";
+
+
 
 dotenv.config({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.env") });
 dotenv.config(); // also check local .env
@@ -63,12 +63,16 @@ server.listen(PORT, () => {
 
 // ── Start data source ────────────────────────────────────
 if (process.env.API_KEY) {
+  const { realApiAdapter } = await import("./adapters/index.js");
   realApiAdapter.setRealApiCallbacks(processEvent, processCorrection, initMatch);
   realApiAdapter.subscribe();
   log("Real API adapter started");
 } else {
+  const { setSimulatorCallbacks, startSimulator } = await import("./adapters/simulator.js");
   setSimulatorCallbacks(processEvent, processCorrection, initMatch);
+  const { loadMockFixtures } = await import("./adapters/mockFixtures.js");
   startSimulator();
+  loadMockFixtures();
   log("Simulator started");
 }
 

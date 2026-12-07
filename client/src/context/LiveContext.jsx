@@ -1,5 +1,5 @@
 // client/src/context/LiveContext.jsx
-import React, { createContext, useReducer, useEffect, useCallback } from "react";
+import React, { createContext, useReducer, useEffect, useCallback, useRef } from "react";
 import useLiveSocket from "../hooks/useLiveSocket.js";
 import { apiRequest } from "../utils/api.js";
 
@@ -31,21 +31,27 @@ function reducer(state, action) {
         matches: action.payload,
         currentMatchId,
         loadingMatches: false,
+        paused: changedMatch ? false : state.paused,
+        latency: changedMatch ? null : state.latency,
         snapshot: changedMatch ? null : state.snapshot,
         lastSeq: changedMatch ? 0 : state.lastSeq,
         events: changedMatch ? [] : state.events,
       };
     }
     case "SELECT_MATCH":
+      if (state.currentMatchId === action.payload) return state;
       return {
         ...state,
         currentMatchId: action.payload,
+        paused: false,
+        latency: null,
         snapshot: null,
         lastSeq: 0,
         events: [],
         error: null,
       };
     case "SET_SNAPSHOT":
+      if (state.paused || action.payload.matchId !== state.currentMatchId) return state;
       return {
         ...state,
         snapshot: action.payload.snapshot,
@@ -53,14 +59,15 @@ function reducer(state, action) {
         status: "live",
         matches: updateMatchSummary(state.matches, action.payload.matchId || state.currentMatchId, action.payload.snapshot),
         events: action.payload.replaceEvents
-          ? action.payload.events || []
+          ? mergeEvents([], action.payload.events)
           : mergeEvents(state.events, action.payload.events || []),
       };
     case "APPLY_DELTA":
-      if (state.paused) return state; // ignore while paused
+      if (state.paused || action.payload.seq <= state.lastSeq) return state; // ignore while paused
       if (action.payload.matchId && action.payload.matchId !== state.currentMatchId) return state;
-      const event = { ...action.payload, type: action.payload.eventType || action.payload.type };
-      const newSnapshot = action.payload.matchState || {
+      const { matchState, ...delta } = action.payload;
+      const event = { ...delta, type: delta.eventType };
+      const newSnapshot = matchState || {
         ...state.snapshot,
         ...action.payload.payload,
       };
@@ -100,7 +107,9 @@ function updateMatchSummary(matches, matchId, snapshot) {
         score: snapshot.score || match.score,
         clock: snapshot.clock || match.clock,
         period: snapshot.period || match.period,
-        status: match.status === "upcoming" ? "live" : match.status,
+        status: snapshot.status || match.status,
+        teams: snapshot.teams || match.teams,
+        sport: snapshot.sport || match.sport,
       }
     : match
   );
@@ -117,13 +126,17 @@ function mergeEvents(existing, incoming) {
 export function LiveProvider({ children }) {
   const [state, dispatch] = useReducer(reducer, initialState);
 
-  const refreshMatches = useCallback(async () => {
-    dispatch({ type: "SET_LOADING_MATCHES", payload: true });
+  const requestId = useRef(0);
+  const refreshMatches = useCallback(async (background = false) => {
+    const id = ++requestId.current;
+    if (!background) dispatch({ type: "SET_LOADING_MATCHES", payload: true });
     try {
       const matches = await apiRequest("/api/matches");
+      if (id !== requestId.current) return matches;
       dispatch({ type: "SET_MATCHES", payload: matches });
       return matches;
     } catch (error) {
+      if (id !== requestId.current) return;
       dispatch({ type: "SET_LOADING_MATCHES", payload: false });
       dispatch({ type: "SET_ERROR", payload: error.message });
       throw error;
@@ -131,7 +144,10 @@ export function LiveProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    refreshMatches().catch((error) => console.error("Failed to load matches", error));
+    const refresh = (background) => refreshMatches(background).catch((error) => console.error("Failed to load matches", error));
+    refresh(false);
+    const timer = setInterval(() => refresh(true), 15000);
+    return () => clearInterval(timer);
   }, [refreshMatches]);
 
   // Hook that handles the WebSocket connection

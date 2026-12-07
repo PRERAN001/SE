@@ -165,7 +165,7 @@ export default function MatchList() {
                 <span className="match-card-top">
                   <span className={`status-dot status-${match.status || "live"}`} />
                   <span className="match-status">{match.status || "live"}</span>
-                  <span className="sport-label">{match.sport || "football"}</span>
+                  <span className="sport-label">{/^(sim-|demo-)/.test(match.matchId) && "Demo · "}{match.sport || "football"}</span>
                 </span>
                 <span className="match-teams">
                   <span>{home}</span>

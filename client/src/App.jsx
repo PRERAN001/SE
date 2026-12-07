@@ -3,6 +3,7 @@ import { LiveProvider } from "./context/LiveContext.jsx";
 import LiveContext from "./context/LiveContext.jsx";
 import MatchList from "./components/MatchList.jsx";
 import Scoreboard from "./components/Scoreboard.jsx";
+import MatchAnalytics from "./components/MatchAnalytics.jsx";
 import StatsTable from "./components/StatsTable.jsx";
 import EventFeed from "./components/EventFeed.jsx";
 import SyncBadge from "./components/SyncBadge.jsx";
@@ -28,12 +29,12 @@ function Dashboard() {
         <section className="page-heading">
           <div>
             <p className="eyebrow">MATCH CENTER</p>
-            <h1>Live sports, in sync.</h1>
+            <h1>Live match analysis</h1>
             <p className="page-description">
-              Track scores, record match events, and keep every statistic accountable.
+              Explore scoring trends and compare team performance from each recorded play.
             </p>
           </div>
-          <div className="live-indicator"><span /> REAL-TIME DATA</div>
+
         </section>
 
         {state.error && (
@@ -51,9 +52,10 @@ function Dashboard() {
           </aside>
           <section className="match-workspace" aria-label="Selected match dashboard">
             <Scoreboard />
+            <MatchAnalytics key={state.currentMatchId} />
             <div className="detail-grid">
               <StatsTable />
-              <EventFeed />
+              <EventFeed key={state.currentMatchId} />
             </div>
           </section>
         </div>
